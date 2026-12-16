@@ -1,4 +1,5 @@
 from openai import OpenAI
+import hashlib
 import numpy as np
 import os
 
@@ -6,6 +7,7 @@ client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 documents = []
 embeddings = []
+indexed_policy_hashes = set()
 
 # -------- Split text --------
 def split_text(text, chunk_size=300):
@@ -14,6 +16,12 @@ def split_text(text, chunk_size=300):
 
 # -------- Store ALL chunks (NO FILTER) --------
 def store_policy(text, doc_id):
+    # Streamlit reruns the script after UI interactions. Avoid re-embedding
+    # identical policy content on every rerun.
+    content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    if content_hash in indexed_policy_hashes:
+        return
+
     chunks = split_text(text)
 
     for chunk in chunks:
@@ -24,6 +32,8 @@ def store_policy(text, doc_id):
 
         documents.append(chunk)
         embeddings.append(emb)
+
+    indexed_policy_hashes.add(content_hash)
 
 # -------- Similarity --------
 def cosine_similarity(a, b):
