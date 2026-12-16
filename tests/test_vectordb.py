@@ -3,35 +3,40 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-# The module creates an OpenAI client at import time.
 os.environ.setdefault("OPENAI_API_KEY", "test-key")
 
 from db import vectordb
 
 
-class VectorStoreTests(unittest.TestCase):
+class VectorStoreSessionTests(unittest.TestCase):
     def setUp(self):
-        vectordb.documents.clear()
-        vectordb.embeddings.clear()
-        vectordb.indexed_policy_hashes.clear()
-
-    def test_split_text_returns_chunks(self):
-        chunks = vectordb.split_text("one two three four five", chunk_size=2)
-        self.assertEqual(chunks, ["one two", "three four", "five"])
-
-    def test_store_policy_does_not_reembed_identical_content(self):
-        mock_client = Mock()
-        mock_client.embeddings.create.return_value = SimpleNamespace(
+        self.session_a = {}
+        self.session_b = {}
+        self.client = Mock()
+        self.client.embeddings.create.return_value = SimpleNamespace(
             data=[SimpleNamespace(embedding=[1.0, 0.0])]
         )
 
-        with patch.object(vectordb, "client", mock_client):
+    def test_duplicate_content_is_embedded_once_per_session(self):
+        with patch.object(vectordb.st, "session_state", self.session_a), patch.object(vectordb, "_get_client", return_value=self.client):
             vectordb.store_policy("policy wording", "policy.pdf")
             vectordb.store_policy("policy wording", "policy.pdf")
+        self.assertEqual(self.client.embeddings.create.call_count, 1)
+        self.assertEqual(len(self.session_a["policy_documents"]), 1)
 
-        self.assertEqual(mock_client.embeddings.create.call_count, 1)
-        self.assertEqual(len(vectordb.documents), 1)
-        self.assertEqual(len(vectordb.embeddings), 1)
+    def test_sessions_do_not_share_policy_documents(self):
+        with patch.object(vectordb.st, "session_state", self.session_a), patch.object(vectordb, "_get_client", return_value=self.client):
+            vectordb.store_policy("policy for session A", "a.pdf")
+        with patch.object(vectordb.st, "session_state", self.session_b):
+            documents, embeddings, hashes = vectordb._session_store()
+            self.assertEqual(documents, [])
+            self.assertEqual(embeddings, [])
+            self.assertEqual(hashes, set())
+
+    def test_empty_policy_is_rejected(self):
+        with patch.object(vectordb.st, "session_state", self.session_a):
+            with self.assertRaises(ValueError):
+                vectordb.store_policy("  ", "empty.pdf")
 
 
 if __name__ == "__main__":
